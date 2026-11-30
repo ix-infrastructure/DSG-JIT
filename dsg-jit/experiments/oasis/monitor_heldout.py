@@ -65,6 +65,34 @@ def threshold(ref, sig, fa):
     return s[int(fa * len(s))]
 
 
+def transfer_table(rows, ref, sig):
+    """Per signal: share of clean silent runs with |z| > 3 against the pooled transfer reference."""
+    ok = [r for r in rows if not r["failed"] and r["arm"] == "clean"]
+    sets = [("dev report", [r for r in ok if r["seq"] in DEV and r["split"] == "report"]),
+            ("held-out EuRoC", [r for r in ok if r["seq"] in HELD]),
+            ("TUM-VI cal", [r for r in ok if r["seq"].startswith("tv")])]
+    L = ["", "## Per-signal transfer (clean runs only)", "",
+         "Share of clean runs whose |z| against the pooled MH01+MH03 tuning reference exceeds 3 (a signal that "
+         "transfers stays near 0 %). Diagnostic only: choosing signals from this table would contaminate the "
+         "held-out sets.", "",
+         "| group | signal | " + " | ".join(f"{n} (n={len(R)})" for n, R in sets) + " | held-out median abs z |",
+         "|---|---|" + "---|" * len(sets) + "---|"]
+    for g, s in sig.items():
+        for src, c in s:
+            v = np.array([r[src].get(c, np.nan) for r in ref])
+            v = v[np.isfinite(v)]
+            if len(v) < 5 or v.std(ddof=1) == 0:
+                continue
+            mu, sd = v.mean(), v.std(ddof=1)
+            z = [np.array([abs(r[src].get(c, np.nan) - mu) / sd for r in R if np.isfinite(r[src].get(c, np.nan))])
+                 for _, R in sets]
+            name = ("blind estimate " if src == "e" else "") + c
+            med = f"{np.median(z[1]):.1f}" if len(z[1]) else "--"
+            L.append(f"| {g} | {name} | " + " | ".join(f"{(a > 3).mean():.0%}" if len(a) else "--" for a in z)
+                     + f" | {med} |")
+    return L
+
+
 def line(name, R, intrinsic=False):
     silent = [r for r in R if not r["failed"] and r["flag"] is not None]
     flagged = [r for r in silent if r["flag"]]
@@ -128,6 +156,7 @@ def main():
                       ("tumvi_raw", "raw: + turn-on bias")):
         L.append(line(name, [r for r in tv if r["arm"] == arm], intrinsic=True))
     L += ["", f"Platform thresholds per held-out room: {', '.join(f'{t:.2f}' for t in thrs)}."]
+    L += transfer_table(rows, ref, sig)
     text = "\n".join(L) + "\n"
     open(os.path.join(a.out, f"monitor_heldout_{a.variant}.md"), "w").write(text)
     print(text)
