@@ -7,9 +7,10 @@
 #
 #   ./monitor_clean_runs.sh [first_index last_index]      (default 10 39)
 #   OUT=~/phase2/runs (default)                           log: $OUT/clean_runs.log
+#   VENV=~/venvs/p2 if /data/tkocher/venv-p1 does not start (Python 3.12 removed in the 2026-11-21 reboot)
 set -u
 FIRST=${1:-10}; LAST=${2:-39}
-X=/home/tkocher/repos/oasis-experiments; E=/data/tkocher/datasets/euroc; V=/data/tkocher/venv-p1
+X=/home/tkocher/repos/oasis-experiments; E=/data/tkocher/datasets/euroc; V=${VENV:-/data/tkocher/venv-p1}
 OUT=${OUT:-$HOME/phase2/runs}; LOG=$OUT/clean_runs.log
 export RESULTS_DIR=$OUT OASIS_EXPORT=1
 export PYTHONPATH=/data/tkocher/p1export/pkg OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
