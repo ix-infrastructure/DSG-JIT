@@ -1,0 +1,44 @@
+# Phase 2 redesign: pre-registration
+
+Rica Calubaquib, 2026-12-04. Fixed before any redesign code is written or run, as Tanner's reply of 2026-12-01 ("Phase 2 reply: next steps for the monitor") asks. Nothing below changes after development starts; any deviation is reported as a deviation next to the result.
+
+## Decision being tested
+
+Option B: one time-boxed redesign of the silent-miscalibration monitor that scores each signal against **that run's own uncertainty** instead of against clean runs of one route. Time box: 2 weeks from 2026-12-04, i.e. frozen by **2026-12-18**. If it misses the false-alarm target below, Phase 2 closes with the 2026-11-30 write-up as it stands (Option A).
+
+## Redesign (scope, fixed now)
+
+1. Phase 1 blind estimates: `z_i = theta_hat_i / (k_g * CRLB_i)` from `calib_estimate.json`, one inflation factor `k_g` per parameter group, learned on development clean tuning runs only.
+2. Residual fits (`rot_A_*`, `acc_B_*`, `acc_tbc_*`): fitted slope divided by its standard error from the same fit.
+3. `td_hat_ms` and `st_frac` unchanged.
+4. One score per parameter group (about 6), not 51 separate signals.
+5. Reference: pooled over the development rig (EuRoC), never per route.
+6. Camera-IMU rotation (`rbc`), gyro scale (`isf`) and gyro misalignment (`imis`) are reported as one suspect, "gyro / extrinsic rotation".
+
+Development may use MH01, MH03 and the previously seen held-out sequences (MH04, MH05, V101, V103, V201, V203, TUM-VI).
+
+## Fresh held-out set
+
+| Item | Value |
+|---|---|
+| Sequences | EuRoC MH02 (MH_02_easy), V102 (V1_02_medium), V202 (V2_02_medium). Never run by anyone on Lambda before 2026-12-04. |
+| Clean runs | 10 per sequence (30) |
+| Positives | 7 error types (`toff`, `rbc`, `tbc`, `rst`, `isf`, `imis`, `isfs`) at tier 2, seeds 0-4, per sequence (105) |
+| Generation | same as the Phase 1 S2 sweep: `phase2_suite.py` + `calib_perturb.py`, stock `EuRoC.yaml`, export image `oasis-orbslam3:24.04-p1export`, concurrency 3, then `orb_export.py` check and blind `calib_reestimate.py` |
+| Run names | `h2{MH02,V102,V202}_L2_<arm>_s0X`, `h2{...}_L0_clean_rXX` in `~ricacalu/phase2/h2runs` |
+
+The held-out runs are generated before development but not looked at: no monitor features, scores or per-run outputs are computed on them until the monitor is frozen. Only run completion and export-check pass counts are inspected while they run.
+
+## Evaluation (run once)
+
+One run of the frozen monitor on the 135 held-out runs, pooled EuRoC reference, no changes afterwards.
+
+| Measure | Target | Counting rule |
+|---|---|---|
+| False alarms on held-out clean runs | at most 3 of 30 (10 %) | a clean run that fails outright (more than one map or `valid=false`) counts as an alarm, listed apart |
+| Detection at tier 2 | at least 90 % (at least 95 of 105) | a positive that fails outright counts as detected, listed apart (same rule as the 2026-11-30 write-up) |
+| Top suspect correct | at least 80 % | over detected positives that did not fail outright; `rbc`, `isf`, `imis` share the merged rotation suspect |
+
+If a held-out run cannot be produced (download, harness or export-check failure), it is rerun with the same name; runs still missing after that are reported as missing, not replaced.
+
+**Outcome rule.** False-alarm target missed: stop and close with Option A. False-alarm target met but detection or attribution missed: report the redesign as is, with the shortfall, for Tanner to decide.
