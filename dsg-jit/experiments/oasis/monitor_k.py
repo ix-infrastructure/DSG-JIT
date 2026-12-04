@@ -46,7 +46,7 @@ def read(d):
         return None
     row["failed"] = rec.get("maps_in_atlas") != 1 or rec.get("valid") is False
     b = est.get("blind", {})
-    if row["failed"] or "crlb" not in b:
+    if row["failed"] or not b.get("crlb"):
         return None
     th = dict(zip(est["theta_names"], b["theta"]))
     row["u"] = {n: th[n] / b["crlb"][n] for g in GROUPS.values() for n in g if b["crlb"].get(n, 0) > 0}
