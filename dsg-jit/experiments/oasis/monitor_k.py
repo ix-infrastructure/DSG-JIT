@@ -119,12 +119,14 @@ def main():
              ("TUM-VI cal (other rig)", [r for r in clean if r["seq"].startswith("TV")])]
     for kname in ("k_rms", "k_mad"):
         out += ["", f"## Clean runs with group max |z| > 3, k = {kname}  (count/n, median max|z|)", "",
-                "| set | " + " | ".join(GROUPS) + " |", "|---|" + "---|" * len(GROUPS)]
+                "| set | " + " | ".join(GROUPS) + " | any group |", "|---|" + "---|" * (len(GROUPS) + 1)]
         for label, S in sets:
             cells = []
             for g in GROUPS:
                 c, n, med = share(S, g, ks[g][kname])
                 cells.append(f"{c}/{n} ({med:.1f})" if n else "--")
+            anyg = [max(zmax(r, g, ks[g][kname]) for g in GROUPS) for r in S]
+            cells.append(f"{sum(z > 3 for z in anyg)}/{len(anyg)}" if anyg else "--")
             out.append(f"| {label} | " + " | ".join(cells) + " |")
         out += ["", f"Tier-2 detection power, dev TUNING seeds 0-4 only, injected group max |z| > 3 ({kname}):", "",
                 "| seq | arm | group | detected | median z |", "|---|---|---|---|---|"]
