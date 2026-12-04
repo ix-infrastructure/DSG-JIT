@@ -63,3 +63,15 @@ Frozen before any held-out feature, score or misalignment fit was computed. Noth
 Design choices made during development, on development data only (MH01/MH03 and the previously seen held-out sequences): k = root-mean-square estimator (not median-based); accel misalignment (blind-free `ma`, `acc_B_ma`) left out; groups td / rot (merged `rbc`, `sg`, `mg` and their fits) / tbc / sa / rst; `isfs` counts as correct when the suspect is rot or sa (gyro and accel scale are both injected; same rule as the 2026-11-30 write-up, not stated earlier in this document).
 
 Development expectation, written down before evaluation: false alarms near the 10 % line, tier-2 detection likely below 90 % (development report split 60/70, misses are camera-IMU translation 8/10 and rotation 2/10), attribution above 80 % (57/60).
+
+## Result (2026-12-04, one evaluation, frozen model; `reports/phase2_results/redesign/h2_eval/`)
+
+| Measure | Target | Held out (MH02, V102, V202) | Met |
+|---|---|---|---|
+| False alarms on clean runs | at most 3/30 | **14/30** (MH02 2/10, V102 3/10, V202 9/10); no clean run failed | **no** |
+| Detection at tier 2 | at least 95/105 | 98/105 (93 %) | yes, but V202's 35/35 is not meaningful with 9/10 of its clean runs flagged |
+| Top suspect correct | at least 80 % | 87/98 (89 %) | yes |
+
+**Outcome (pre-registered rule): false-alarm target missed, so Phase 2 closes with Option A.** No change was made to the model after this evaluation.
+
+Post-hoc reading of the false alarms (diagnostic only, not used to change anything): V202's alarms come from the blind accel-scale estimate (`sa` at 4-5 k CRLB on 8 of 10 clean runs), the same route-dependent offset seen on the development routes. The MH02 and V102 alarms come from `td_hat_ms` (0.3-0.6 ms against a reference sd of 0.13 ms from repeat runs of MH01/MH03): this signal has a physical zero but was kept as a z-score against repeat runs, so a sub-millisecond route shift is enough. Camera-IMU translation was the weakest error type (9/15 detected, 3/9 named correctly).
