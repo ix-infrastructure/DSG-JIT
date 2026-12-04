@@ -48,3 +48,18 @@ If a held-out run cannot be produced (download, harness or export-check failure)
 Redesign item 1 names "Phase 1 blind estimates". Blind mode frees only `sg, sa, rbc, tbc, td`, so it gives no estimate (and no CRLB) for IMU misalignment, one of the seven pre-registered error types. Added: a second fixed-hypothesis fit on **every** run, with the same free set as Phase 1's `imis` oracle fit (`sg, mg, sa, ma`; `monitor_misfit.py`, output `~/phase2/misfit/<run>.json`). It is run the same way on every run whatever the error, so it uses no knowledge of the injected error and is deployable. Its misalignment axes (`mg`, `ma`) are scored as `theta / (k * CRLB)` like the blind groups, with k learned on the development clean tuning runs only.
 
 Status when this was written: the step-1 k analysis (`monitor_k.py`, blind groups only) had been run on development data. The fresh held-out runs (`h2*`) were still being generated; no monitor feature, score, estimate or ATE from them had been read beyond one pipeline smoke test (deleted). Held-out set, counting rules and pass criterion are unchanged.
+
+## Freeze (2026-12-04)
+
+Frozen before any held-out feature, score or misalignment fit was computed. Nothing below changes after this.
+
+| Item | Value |
+|---|---|
+| Code | `dsg-jit/experiments/oasis/monitor_redesign.py`, `monitor_features.py`, `monitor_misfit.py` at commit `db621a8` |
+| Model | `reports/phase2_results/redesign/model.json`, sha256 `a8a758a993e7bf26539dfd9c8925a0a24981627d56b839d51c328731e0c56d7d` (threshold 1.69 = -log10 p, from 40 pooled MH01+MH03 clean tuning runs) |
+| Development results | `reports/phase2_results/redesign/redesign_dev.md`, `k_report.md` |
+| Evaluation | `monitor_redesign.py apply --model <that file>` on the 135 `h2*` runs, after `monitor_misfit.py` and `monitor_features.py` on them; run once |
+
+Design choices made during development, on development data only (MH01/MH03 and the previously seen held-out sequences): k = root-mean-square estimator (not median-based); accel misalignment (blind-free `ma`, `acc_B_ma`) left out; groups td / rot (merged `rbc`, `sg`, `mg` and their fits) / tbc / sa / rst; `isfs` counts as correct when the suspect is rot or sa (gyro and accel scale are both injected; same rule as the 2026-11-30 write-up, not stated earlier in this document).
+
+Development expectation, written down before evaluation: false alarms near the 10 % line, tier-2 detection likely below 90 % (development report split 60/70, misses are camera-IMU translation 8/10 and rotation 2/10), attribution above 80 % (57/60).
