@@ -13,6 +13,10 @@ Then, with k frozen from the tuning runs, the share of clean runs with |z| > 3 o
   TUM-VI cal (other rig; k from EuRoC, so this is the hard transfer case).
 and tier-2 detection power on the dev TUNING seeds only (0-4): share of runs whose injected group has
 max |z| > 3. Never reads the fresh held-out h2* runs. Writes k_factors.json and k_report.md to --out.
+
+Amendment 1: gyro and accel misalignment (mg, ma) come from the fixed-hypothesis IMU-intrinsics fit
+(monitor_misfit.py, --misfit dir), all other groups from the blind fit. The imis arm counts as detected when
+mg or ma exceeds the threshold.
 """
 import argparse, json, os, re
 from collections import defaultdict
@@ -20,8 +24,13 @@ from collections import defaultdict
 import numpy as np
 
 GROUPS = {"td": ["td"], "rbc": ["rbc_x", "rbc_y", "rbc_z"], "tbc": ["tbc_x", "tbc_y", "tbc_z"],
-          "sg": ["sg_x", "sg_y", "sg_z"], "sa": ["sa_x", "sa_y", "sa_z"]}
-EXPECTED = {"toff": "td", "rbc": "rbc", "tbc": "tbc", "isf": "sg", "isfs": "sa"}   # imis, rst: no blind group
+          "sg": ["sg_x", "sg_y", "sg_z"], "sa": ["sa_x", "sa_y", "sa_z"],
+          "mg": ["mg_01", "mg_02", "mg_10", "mg_12", "mg_20", "mg_21"],
+          "ma": ["ma_01", "ma_02", "ma_10", "ma_12", "ma_20", "ma_21"]}
+FROM_MISFIT = {"mg", "ma"}
+EXPECTED = {"toff": ("td",), "rbc": ("rbc",), "tbc": ("tbc",), "isf": ("sg",), "isfs": ("sa",),
+            "imis": ("mg", "ma")}                                  # rst: no estimated group
+MISFIT = os.path.expanduser("~/phase2/misfit")
 DEV, HELD = ["MH01", "MH03"], ["MH04", "MH05", "V101", "V103", "V201", "V203"]
 EUROC = re.compile(r"x(?P<seq>MH0\d|V\d{3})_L(?P<tier>\d)_(?P<arm>[a-z]+)_(?:s|r)(?P<seed>\d+)$")
 TUMVI = re.compile(r"xtv(?P<room>\d)_(?P<arm>cal|nos|raw)_s(?P<seed>\d+)$")
@@ -49,7 +58,16 @@ def read(d):
     if row["failed"] or not b.get("crlb"):
         return None
     th = dict(zip(est["theta_names"], b["theta"]))
-    row["u"] = {n: th[n] / b["crlb"][n] for g in GROUPS.values() for n in g if b["crlb"].get(n, 0) > 0}
+    row["u"] = {n: th[n] / b["crlb"][n] for g, ns in GROUPS.items() if g not in FROM_MISFIT
+                for n in ns if b["crlb"].get(n, 0) > 0}
+    try:
+        mf = json.load(open(os.path.join(MISFIT, name + ".json")))
+        if mf.get("crlb"):
+            mth = dict(zip(mf["theta_names"], mf["theta"]))
+            row["u"].update({n: mth[n] / mf["crlb"][n] for g in FROM_MISFIT for n in GROUPS[g]
+                             if mf["crlb"].get(n, 0) > 0})
+    except (OSError, ValueError):
+        pass
     row["split"] = "tune" if row["seed"] % 10 <= 4 else "report"
     return row
 
@@ -80,7 +98,12 @@ def zmax(r, g, k):
 
 
 def share(rows, g, k, thr=3.0):
-    z = np.array([zmax(r, g, k) for r in rows])
+    """g: one group with its k, or a tuple of groups with a dict of k."""
+    if isinstance(g, tuple):
+        z = np.array([np.nanmax([zmax(r, x, k[x]) for x in g]) if any(n in r["u"] for x in g for n in GROUPS[x])
+                      else np.nan for r in rows])
+    else:
+        z = np.array([zmax(r, g, k) for r in rows])
     z = z[np.isfinite(z)]
     return (int((z > thr).sum()), len(z), float(np.median(z)) if len(z) else np.nan)
 
@@ -90,7 +113,9 @@ def main():
     ap.add_argument("--runs", default=os.path.expanduser("~/phase2/feature_runs.txt"))
     ap.add_argument("--extra", nargs="*", default=[], help="more run-list files (e.g. TUM-VI / held-out folders)")
     ap.add_argument("--out", default=os.path.expanduser("~/phase2/redesign"))
+    ap.add_argument("--misfit", default=MISFIT, help="monitor_misfit.py output folder (mg, ma)")
     a = ap.parse_args()
+    globals()["MISFIT"] = a.misfit
     rows = load(a.runs)
     for f in a.extra:
         rows += [r for r in load(f) if r["run"] not in {x["run"] for x in rows}]
@@ -125,7 +150,7 @@ def main():
             for g in GROUPS:
                 c, n, med = share(S, g, ks[g][kname])
                 cells.append(f"{c}/{n} ({med:.1f})" if n else "--")
-            anyg = [max(zmax(r, g, ks[g][kname]) for g in GROUPS) for r in S]
+            anyg = [np.nanmax([zmax(r, g, ks[g][kname]) for g in GROUPS]) for r in S]
             cells.append(f"{sum(z > 3 for z in anyg)}/{len(anyg)}" if anyg else "--")
             out.append(f"| {label} | " + " | ".join(cells) + " |")
         out += ["", f"Tier-2 detection power, dev TUNING seeds 0-4 only, injected group max |z| > 3 ({kname}):", "",
@@ -133,8 +158,8 @@ def main():
         for q in DEV:
             for arm, g in EXPECTED.items():
                 P = [r for r in rows if r["seq"] == q and r["arm"] == arm and r["tier"] == 2 and r["split"] == "tune"]
-                c, n, med = share(P, g, ks[g][kname])
-                out.append(f"| {q} | {arm} | {g} | {c}/{n} | {med:.1f} |")
+                c, n, med = share(P, g, {x: ks[x][kname] for x in g})
+                out.append(f"| {q} | {arm} | {'+'.join(g)} | {c}/{n} | {med:.1f} |")
     os.makedirs(a.out, exist_ok=True)
     json.dump({g: f for g, f in ks.items()}, open(os.path.join(a.out, "k_factors.json"), "w"), indent=1)
     open(os.path.join(a.out, "k_report.md"), "w").write("\n".join(out) + "\n")
