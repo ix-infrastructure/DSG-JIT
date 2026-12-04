@@ -42,3 +42,9 @@ One run of the frozen monitor on the 135 held-out runs, pooled EuRoC reference, 
 If a held-out run cannot be produced (download, harness or export-check failure), it is rerun with the same name; runs still missing after that are reported as missing, not replaced.
 
 **Outcome rule.** False-alarm target missed: stop and close with Option A. False-alarm target met but detection or attribution missed: report the redesign as is, with the shortfall, for Tanner to decide.
+
+## Amendment 1 (2026-12-04, before any held-out result was computed)
+
+Redesign item 1 names "Phase 1 blind estimates". Blind mode frees only `sg, sa, rbc, tbc, td`, so it gives no estimate (and no CRLB) for IMU misalignment, one of the seven pre-registered error types. Added: a second fixed-hypothesis fit on **every** run, with the same free set as Phase 1's `imis` oracle fit (`sg, mg, sa, ma`; `monitor_misfit.py`, output `~/phase2/misfit/<run>.json`). It is run the same way on every run whatever the error, so it uses no knowledge of the injected error and is deployable. Its misalignment axes (`mg`, `ma`) are scored as `theta / (k * CRLB)` like the blind groups, with k learned on the development clean tuning runs only.
+
+Status when this was written: the step-1 k analysis (`monitor_k.py`, blind groups only) had been run on development data. The fresh held-out runs (`h2*`) were still being generated; no monitor feature, score, estimate or ATE from them had been read beyond one pipeline smoke test (deleted). Held-out set, counting rules and pass criterion are unchanged.
