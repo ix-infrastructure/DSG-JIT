@@ -26,6 +26,12 @@ dsg_jit/calib/solver.py). Signals, following the Phase 2 playbook:
 
 The "deg" and "%" labels are first-order readings of the fitted matrices; the monitor only uses them as
 z-scores against clean runs of the same sequence.
+
+Redesign (2026-12-04): every rot_A_* and acc_* slope also gets <name>_se, its ordinary least-squares standard
+error from the same fit (sigma^2 (X^T X)^-1, sigma^2 = RSS / (n - p); per residual axis for the gyro block,
+joint for the accel block; combinations of matrix entries add variances as if independent). OLS ignores
+correlated and uneven residuals, so the SE is optimistic; the monitor scales it by a factor k learned on clean
+runs (monitor_k.py).
 """
 import argparse, csv, glob, json, os, re, sys, time
 
@@ -91,6 +97,14 @@ def integrate(P, tau, bias, with_acc=False):
 def lstsq(X, y):
     sol, *_ = np.linalg.lstsq(X, y, rcond=None)
     return sol
+
+
+def ols_var(X, resid):
+    """Variance of OLS coefficients. resid (n,) -> (p,) ; resid (n, c) -> (p, c), one column per residual axis."""
+    n, p = X.shape
+    XtXi = np.diag(np.linalg.pinv(X.T @ X))
+    s2 = np.sum(resid ** 2, axis=0) / max(n - p, 1)
+    return np.multiply.outer(XtXi, s2) if resid.ndim == 2 else XtXi * s2
 
 
 def gyro_at(P, t, bias_g):
@@ -175,13 +189,19 @@ def features(run_dir):
     X = np.column_stack([th, Tij[keep]])
     sol = lstsq(X, eR[keep])                 # (4, 3): rows = regressors, cols = residual axes
     A = sol[:3].T
+    VA = ols_var(X, eR[keep] - X @ sol)[:3].T     # VA[a, b] = var(A[a, b])
     asym = 0.5 * (A - A.T)
     sym = 0.5 * (A + A.T)
+    pair_se = lambda p, q: float(np.sqrt(0.25 * (VA[p, q] + VA[q, p])))
     for a, n in enumerate("xyz"):
         f[f"rot_A_sg_{n}"] = float(100 * A[a, a])
-        f[f"rot_A_rbc_{n}"] = float(np.degrees([asym[2, 1], asym[0, 2], asym[1, 0]][a]))
+        f[f"rot_A_sg_{n}_se"] = float(100 * np.sqrt(VA[a, a]))
+        p, q = [(2, 1), (0, 2), (1, 0)][a]
+        f[f"rot_A_rbc_{n}"] = float(np.degrees(asym[p, q]))
+        f[f"rot_A_rbc_{n}_se"] = float(np.degrees(pair_se(p, q)))
     for (p, q) in ((0, 1), (0, 2), (1, 2)):
         f[f"rot_A_mg_{p}{q}"] = float(np.degrees(sym[p, q]))
+        f[f"rot_A_mg_{p}{q}_se"] = float(np.degrees(pair_se(p, q)))
 
     # ---- accel block with lever arm: eV ~ B dV + c T + (Rij [wj]x - [wi]x) dt
     wi = gyro_at(P, P.t[i], bias[:, :3])
@@ -197,13 +217,18 @@ def features(run_dir):
             row[12:15] = lev[r, a]
             rows.append(row)
             ys.append(eV[r, a])
-    u_ = lstsq(np.array(rows), np.array(ys))
+    M, yv = np.array(rows), np.array(ys)
+    u_ = lstsq(M, yv)
+    su = np.sqrt(ols_var(M, yv - M @ u_))
     B = u_[:9].reshape(3, 3)
     for a, n in enumerate("xyz"):
         f[f"acc_B_sa_{n}"] = float(100 * B[a, a])
+        f[f"acc_B_sa_{n}_se"] = float(100 * su[4 * a])
         f[f"acc_tbc_{n}"] = float(100 * u_[12 + a])
+        f[f"acc_tbc_{n}_se"] = float(100 * su[12 + a])
     for (p, q) in ((0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)):
         f[f"acc_B_ma_{p}{q}"] = float(np.degrees(B[p, q]))
+        f[f"acc_B_ma_{p}{q}_se"] = float(np.degrees(su[3 * p + q]))
 
     # ---- bias excursions
     for a, n in enumerate(("gx", "gy", "gz", "ax", "ay", "az")):
