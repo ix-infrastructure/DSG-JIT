@@ -17,6 +17,12 @@ max |z| > 3. Never reads the fresh held-out h2* runs. Writes k_factors.json and 
 Amendment 1: gyro and accel misalignment (mg, ma) come from the fixed-hypothesis IMU-intrinsics fit
 (monitor_misfit.py, --misfit dir), all other groups from the blind fit. The imis arm counts as detected when
 mg or ma exceeds the threshold.
+
+Redesign item 2: residual-fit slopes from monitor_features.py (--features dir, with *_se keys) enter as groups
+f_sg, f_rbc, f_mg (gyro block), f_sa, f_ma, f_tbc (accel block) with u = slope / SE, scaled by their own k.
+Accel misalignment (ma, f_ma) is reported but left out of the "any group" column (dropped 2026-12-04: no
+detection of imis on the tuning seeds, false alarms on the seen held-out routes). Only k_rms is reported
+(k_mad gave 15/40 in-sample false alarms on sg).
 """
 import argparse, json, os, re
 from collections import defaultdict
@@ -26,11 +32,20 @@ import numpy as np
 GROUPS = {"td": ["td"], "rbc": ["rbc_x", "rbc_y", "rbc_z"], "tbc": ["tbc_x", "tbc_y", "tbc_z"],
           "sg": ["sg_x", "sg_y", "sg_z"], "sa": ["sa_x", "sa_y", "sa_z"],
           "mg": ["mg_01", "mg_02", "mg_10", "mg_12", "mg_20", "mg_21"],
-          "ma": ["ma_01", "ma_02", "ma_10", "ma_12", "ma_20", "ma_21"]}
+          "ma": ["ma_01", "ma_02", "ma_10", "ma_12", "ma_20", "ma_21"],
+          "f_sg": ["rot_A_sg_x", "rot_A_sg_y", "rot_A_sg_z"],
+          "f_rbc": ["rot_A_rbc_x", "rot_A_rbc_y", "rot_A_rbc_z"],
+          "f_mg": ["rot_A_mg_01", "rot_A_mg_02", "rot_A_mg_12"],
+          "f_sa": ["acc_B_sa_x", "acc_B_sa_y", "acc_B_sa_z"],
+          "f_ma": [f"acc_B_ma_{p}{q}" for p, q in ((0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1))],
+          "f_tbc": ["acc_tbc_x", "acc_tbc_y", "acc_tbc_z"]}
 FROM_MISFIT = {"mg", "ma"}
-EXPECTED = {"toff": ("td",), "rbc": ("rbc",), "tbc": ("tbc",), "isf": ("sg",), "isfs": ("sa",),
-            "imis": ("mg", "ma")}                                  # rst: no estimated group
+FROM_FEAT = {g for g in GROUPS if g.startswith("f_")}
+DROPPED = {"ma", "f_ma"}
+EXPECTED = {"toff": ("td",), "rbc": ("rbc", "f_rbc"), "tbc": ("tbc", "f_tbc"), "isf": ("sg", "f_sg"),
+            "isfs": ("sa", "f_sa"), "imis": ("mg", "f_mg")}        # rst: no estimated or fitted group
 MISFIT = os.path.expanduser("~/phase2/misfit")
+FEAT = os.path.expanduser("~/phase2/features2")
 DEV, HELD = ["MH01", "MH03"], ["MH04", "MH05", "V101", "V103", "V201", "V203"]
 EUROC = re.compile(r"x(?P<seq>MH0\d|V\d{3})_L(?P<tier>\d)_(?P<arm>[a-z]+)_(?:s|r)(?P<seed>\d+)$")
 TUMVI = re.compile(r"xtv(?P<room>\d)_(?P<arm>cal|nos|raw)_s(?P<seed>\d+)$")
@@ -58,8 +73,14 @@ def read(d):
     if row["failed"] or not b.get("crlb"):
         return None
     th = dict(zip(est["theta_names"], b["theta"]))
-    row["u"] = {n: th[n] / b["crlb"][n] for g, ns in GROUPS.items() if g not in FROM_MISFIT
+    row["u"] = {n: th[n] / b["crlb"][n] for g, ns in GROUPS.items() if g not in FROM_MISFIT | FROM_FEAT
                 for n in ns if b["crlb"].get(n, 0) > 0}
+    try:
+        ft = json.load(open(os.path.join(FEAT, name + ".json")))
+        row["u"].update({n: ft[n] / ft[n + "_se"] for g in FROM_FEAT for n in GROUPS[g]
+                         if ft.get(n + "_se", 0) > 0 and ft.get(n) is not None})
+    except (OSError, ValueError):
+        pass
     try:
         mf = json.load(open(os.path.join(MISFIT, name + ".json")))
         if mf.get("crlb"):
@@ -114,8 +135,9 @@ def main():
     ap.add_argument("--extra", nargs="*", default=[], help="more run-list files (e.g. TUM-VI / held-out folders)")
     ap.add_argument("--out", default=os.path.expanduser("~/phase2/redesign"))
     ap.add_argument("--misfit", default=MISFIT, help="monitor_misfit.py output folder (mg, ma)")
+    ap.add_argument("--features", default=FEAT, help="monitor_features.py output folder with *_se keys")
     a = ap.parse_args()
-    globals()["MISFIT"] = a.misfit
+    globals()["MISFIT"], globals()["FEAT"] = a.misfit, a.features
     rows = load(a.runs)
     for f in a.extra:
         rows += [r for r in load(f) if r["run"] not in {x["run"] for x in rows}]
@@ -142,15 +164,15 @@ def main():
     sets += [(f"held-out (seen) {q}", [r for r in clean if r["seq"] == q]) for q in HELD]
     sets += [("held-out (seen) EuRoC all", [r for r in clean if r["seq"] in HELD]),
              ("TUM-VI cal (other rig)", [r for r in clean if r["seq"].startswith("TV")])]
-    for kname in ("k_rms", "k_mad"):
+    for kname in ("k_rms",):
         out += ["", f"## Clean runs with group max |z| > 3, k = {kname}  (count/n, median max|z|)", "",
-                "| set | " + " | ".join(GROUPS) + " | any group |", "|---|" + "---|" * (len(GROUPS) + 1)]
+                "| set | " + " | ".join(GROUPS) + " | any kept group |", "|---|" + "---|" * (len(GROUPS) + 1)]
         for label, S in sets:
             cells = []
             for g in GROUPS:
                 c, n, med = share(S, g, ks[g][kname])
                 cells.append(f"{c}/{n} ({med:.1f})" if n else "--")
-            anyg = [np.nanmax([zmax(r, g, ks[g][kname]) for g in GROUPS]) for r in S]
+            anyg = [np.nanmax([zmax(r, g, ks[g][kname]) for g in GROUPS if g not in DROPPED]) for r in S]
             cells.append(f"{sum(z > 3 for z in anyg)}/{len(anyg)}" if anyg else "--")
             out.append(f"| {label} | " + " | ".join(cells) + " |")
         out += ["", f"Tier-2 detection power, dev TUNING seeds 0-4 only, injected group max |z| > 3 ({kname}):", "",
@@ -158,8 +180,9 @@ def main():
         for q in DEV:
             for arm, g in EXPECTED.items():
                 P = [r for r in rows if r["seq"] == q and r["arm"] == arm and r["tier"] == 2 and r["split"] == "tune"]
-                c, n, med = share(P, g, {x: ks[x][kname] for x in g})
-                out.append(f"| {q} | {arm} | {'+'.join(g)} | {c}/{n} | {med:.1f} |")
+                for gg in ([(x,) for x in g] + ([g] if len(g) > 1 else [])):
+                    c, n, med = share(P, gg, {x: ks[x][kname] for x in gg})
+                    out.append(f"| {q} | {arm} | {'+'.join(gg)} | {c}/{n} | {med:.1f} |")
     os.makedirs(a.out, exist_ok=True)
     json.dump({g: f for g, f in ks.items()}, open(os.path.join(a.out, "k_factors.json"), "w"), indent=1)
     open(os.path.join(a.out, "k_report.md"), "w").write("\n".join(out) + "\n")
