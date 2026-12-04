@@ -8,8 +8,13 @@ On clean runs (correct calibration, so every estimate should be ~0) the blind fi
 is solved four ways on the same ORB-SLAM3 export, with the same IMU gate:
   orb        as Phase 1 / 2: every state starts at ORB-SLAM3's export and is optimized with theta
   gt_init    every keyframe state (pose, velocity, biases) starts at EuRoC ground truth, all still free
-  gt_fix_pv  keyframe poses and velocities held at ground truth; biases, points and theta free
-  gt_fix_all poses, velocities and biases held at ground truth; points and theta free
+  gt_fix_pos keyframe positions and velocities held at ground truth; orientations start at ORB-SLAM3's and stay
+             free with biases, points and theta (the main test: ground-truth trajectory shape)
+  gt_fix_pv  positions, velocities AND orientations held at ground truth (kept for the record; see below)
+Ground-truth orientation is not usable as a fixed reference: on the Vicon rooms the ground-truth body frame
+differs from the IMU frame by a constant ~5 deg (V101), and on the machine hall the heading differs from
+ORB-SLAM3's by a drifting 0.6-1.5 deg (tilt agrees within 0.1 deg), so holding it fixed pushes that gap into the
+camera-IMU rotation. Positions on the machine hall come from the Leica tracker; use MH runs for gt_fix_pos.
 Ground truth = mav0/state_groundtruth_estimate0 (body = IMU frame, like ORB-SLAM3's Twb), interpolated at the
 keyframe times (linear; rotation by slerp), moved into ORB-SLAM3's world by the 4-DoF (yaw + translation) fit of
 the keyframe positions: both worlds are gravity-aligned with z up. Keyframes outside the ground-truth time range
@@ -29,7 +34,7 @@ from dsg_jit.calib import CalibBA, THETA_NAMES, load_problem  # noqa: E402
 BLIND = ["sg", "sa", "rbc", "tbc", "td"]
 GROUP_AXES = {"td": ["td"], "rbc": ["rbc_x", "rbc_y", "rbc_z"], "tbc": ["tbc_x", "tbc_y", "tbc_z"],
               "sg": ["sg_x", "sg_y", "sg_z"], "sa": ["sa_x", "sa_y", "sa_z"]}
-VARIANTS = ["orb", "gt_init", "gt_fix_pv", "gt_fix_all"]
+VARIANTS = ["orb", "gt_init", "gt_fix_pos", "gt_fix_pv"]
 SEQDIR = {"MH01": "MH_01_easy", "MH02": "MH_02_easy", "MH03": "MH_03_medium", "MH04": "MH_04_difficult",
           "MH05": "MH_05_difficult", "V101": "V1_01_easy", "V102": "V1_02_medium", "V103": "V1_03_difficult",
           "V201": "V2_01_easy", "V202": "V2_02_medium", "V203": "V2_03_difficult"}
@@ -80,12 +85,14 @@ def align_4dof(src, dst):
 def solve(P, variant, gt, max_iter):
     ok, Rg, pg, vg, bg = gt
     dims = []
-    if variant in ("gt_fix_pv", "gt_fix_all"):
-        per = list(range(9)) if variant == "gt_fix_pv" else list(range(15))
+    if variant in ("gt_fix_pos", "gt_fix_pv"):
+        per = list(range(3, 9)) if variant == "gt_fix_pos" else list(range(9))
         dims = [15 * k + d for k in np.flatnonzero(ok) for d in per]
     ba = FixedBA(P, BLIND, dims)
-    if variant != "orb":
+    if variant in ("gt_init", "gt_fix_pv"):
         ba.Rwb[ok], ba.pwb[ok], ba.v[ok], ba.bias[ok] = Rg[ok], pg[ok], vg[ok], bg[ok]
+    elif variant == "gt_fix_pos":
+        ba.pwb[ok], ba.v[ok] = pg[ok], vg[ok]
     c0, parts0 = ba.evaluate()
     r = ba.solve(max_iter=max_iter)
     out = {"theta": r.theta.tolist(), "cost0": c0, "parts0": parts0, "cost": r.cost, "parts": ba.evaluate()[1],
